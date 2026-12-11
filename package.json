@@ -1,9 +1,7 @@
 {
-  "name": "cloudflare-runner",
+  "name": "whale_orders",
   "version": "1.0.0",
-  "main": "runner.js",
+  "main": "signals.js",
   "scripts": {
-    "start": "node runner.js"
-  },
-  "dependencies": {}
-}
+    "start": "node signals.js"
+  }
