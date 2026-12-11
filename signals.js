@@ -1,86 +1,121 @@
-import { DurableObject } from "cloudflare:workers";
+// server.js
+const axios = require('axios');
+const http = require('http');
+const WebSocket = require('ws');
 
-export default {
-  async fetch(request, env) {
-    if (request.headers.get("Upgrade") === "websocket") {
-      const stub = env.BOLLINGER_DO.get(env.BOLLINGER_DO.idFromName("global"));
-      return stub.fetch(request);
-    }
-    return new Response("WebSocket: wss://takeprofit.simotizi255.workers.dev", { status: 200 });
-  },
-};
+// 1. Unda seva ya HTTP (inahitajika kwa WebSocket)
+const server = http.createServer((req, res) => {
+    // Kwa kuwa umeondoa mahitaji ya ukurasa wa HTTP, root path inarudisha maandishi tu
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('WebSocket server is running. Connect via ws://.\n');
+});
 
-export class BollingerDO extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.lastJsonString = null;
-  }
+// 2. Unganisha WebSocket kwenye seva ya HTTP
+const wss = new WebSocket.Server({ server });
 
-  async fetch(request) {
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-    this.ctx.acceptWebSocket(server);
+// Hifadhi JSON ya mwisho ili kutuma tu wakati wa mabadiliko
+let lastJsonString = null;
 
-    if (this.lastJsonString) server.send(this.lastJsonString);
+// Tuma ujumbe kwa wateja wote
+function broadcast(data) {
+    const jsonStr = JSON.stringify(data);
+    // Hifadhi kila mara data mpya ipatikanao (hata kama hakuna wateja)
+    lastJsonString = jsonStr;
 
-    // Muhimu: Hakikisha alarm imeanza (kuzuia kuweka mara kwa mara)
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null) {
-      await this.ctx.storage.setAlarm(Date.now() + 1000);
-    }
-    return new Response(null, { status: 101, webSocket: client });
-  }
-
-  async alarm() {
-    try {
-      await this.fetchAndBroadcast();
-    } catch (e) {
-      console.error("Hitilafu:", e.message);
-    } finally {
-      // Jiwekee alarm inayofuata, sekunde 1 baadaye
-      await this.ctx.storage.setAlarm(Date.now() + 1000);
-    }
-  }
-
-  async fetchAndBroadcast() {
-    const resp = await fetch("https://api.mexc.com/api/v1/contract/kline/ETH_USDT?interval=Min5&limit=90");
-    const raw = await resp.json();
-    const data = Array.isArray(raw) ? raw[0] : raw;
-    if (!data.data || !data.data.time) return;
-
-    const d = data.data;
-    const closes = d.close.map((c, i) => parseFloat(d.realClose ? d.realClose[i] : c));
-    if (closes.length < 20) return;
-
-    const recent = closes.slice(-20);
-    const sma = recent.reduce((a, b) => a + b, 0) / 20;
-    const variance = recent.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / 20;
-    const std = Math.sqrt(variance);
-    const upper = sma + 2 * std;
-    const lower = sma - 2 * std;
-    const price = closes[closes.length - 1];
-
-    let status = "bei iko ndani ya bands";
-    if (price > upper) status = "bei imevuka UPPER";
-    else if (price < lower) status = "bei imevuka LOWER";
-
-    const json = JSON.stringify({
-      status,
-      price: +price.toFixed(2),
-      upper: +upper.toFixed(2),
-      middle: +sma.toFixed(2),
-      lower: +lower.toFixed(2),
-      timestamp: d.time[d.time.length - 1] * 1000,
+    // Tuma tu kama kuna wateja waliounganishwa
+    wss.clients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN) {
+            client.send(jsonStr);
+        }
     });
-
-    if (json !== this.lastJsonString) {
-      this.lastJsonString = json;
-      this.ctx.getWebSockets().forEach(ws => {
-        try { ws.send(json); } catch {}
-      });
-    }
-  }
-
-  async webSocketClose(ws) { ws.close(); }
-  async webSocketError(ws) { ws.close(); }
 }
+
+// 3. Mteja anapounganisha, tuma mara moja data ya mwisho (kama ipo)
+wss.on('connection', (ws) => {
+    if (lastJsonString) {
+        ws.send(lastJsonString);
+    }
+});
+
+// 4. Mantiki ya msingi: vuta data kutoka MEXC, hesabu Bollinger Bands
+async function fetchAndBroadcast() {
+    try {
+        const mexcUrl = "https://api.mexc.com/api/v1/contract/kline/ETH_USDT?interval=Min5&limit=90";
+        const response = await axios.get(mexcUrl);
+        
+        let rawData = response.data;
+        if (Array.isArray(rawData) && rawData[0]) {
+            rawData = rawData[0];
+        }
+
+        if (!rawData.data || !rawData.data.time) {
+            throw new Error("Muundo wa data ya MEXC si sahihi");
+        }
+
+        const d = rawData.data;
+        const candles = [];
+        for (let i = 0; i < d.time.length; i++) {
+            let t = d.time[i];
+            if (t < 1000000000000) t *= 1000;
+            candles.push({
+                time: t,
+                open: parseFloat(d.realOpen ? d.realOpen[i] : d.open[i]),
+                high: parseFloat(d.realHigh ? d.realHigh[i] : d.high[i]),
+                low: parseFloat(d.realLow ? d.realLow[i] : d.low[i]),
+                close: parseFloat(d.realClose ? d.realClose[i] : d.close[i]),
+            });
+        }
+
+        if (candles.length < 20) {
+            console.log("Haitoshi candles, hakuna mahesabu");
+            return;
+        }
+
+        // Hesabu Bollinger Bands (period 20, stdDev 2)
+        const closes = candles.map(c => c.close);
+        const period = 20;
+        const recent = closes.slice(-period);
+        const sma = recent.reduce((a, b) => a + b, 0) / period;
+        const variance = recent.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / period;
+        const stdDev = Math.sqrt(variance);
+
+        const upper = sma + 2 * stdDev;
+        const lower = sma - 2 * stdDev;
+        const price = closes[closes.length - 1]; // Bei ya kufunga ya candle ya mwisho iliyokamilika
+
+        let status;
+        if (price > upper) {
+            status = "bei imevuka UPPER";
+        } else if (price < lower) {
+            status = "bei imevuka LOWER";
+        } else {
+            status = "bei iko ndani ya bands";
+        }
+
+        const jsonData = {
+            status,
+            price: parseFloat(price.toFixed(2)),
+            upper: parseFloat(upper.toFixed(2)),
+            middle: parseFloat(sma.toFixed(2)),
+            lower: parseFloat(lower.toFixed(2)),
+            timestamp: candles[candles.length - 1].time,
+        };
+
+        // Tuma kwa wateja wote waliounganishwa
+        broadcast(jsonData);
+
+    } catch (err) {
+        console.error(`[${new Date().toISOString()}] Hitilafu ya fetch:`, err.message);
+    }
+}
+
+// 5. Anzisha kazi ya muda: endesha mara moja, kisha kila sekunde
+fetchAndBroadcast(); // Endesha mara moja ili kupata data haraka
+setInterval(fetchAndBroadcast, 1000); // Kisha kila sekunde
+
+// 6. Anzisha seva
+const PORT = process.env.PORT || 7860;
+server.listen(PORT, () => {
+    console.log(`Seva ya WebSocket imeanza, bandari: ${PORT}`);
+    console.log(`Anwani ya mteja: ws://localhost:${PORT}`);
+});
