@@ -1,0 +1,11 @@
+name = "heatmap"
+main = "signals.js"
+compatibility_date = "2025-12-01"
+
+[[durable_objects.bindings]]
+name = "BOLLINGER_DO"
+class_name = "BollingerDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BollingerDO"]
