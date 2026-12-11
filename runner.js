@@ -1,10 +1,10 @@
 const https = require('https');
 const http = require('http'); // ONGEZO: Seva ya web kwa ajili ya batani
 
-const WORKER_URL = 'https://takeprofit.simotizi255.workers.dev/trigger'; 
+const WORKER_URL = ''; 
 
 // ==== ONGEZO JIPYA: Kiungo cha pili cha takeprofit ====
-const TAKEPROFIT_URL = 'https://takeprofit.simotizi255.workers.dev';
+const TAKEPROFIT_URL = 'https://takeprofit.simotizi255.workers.dev/trigger';
 let takeprofitEnabled = false; // imezima kwa default (haikimbizi ukurasa unafunguliwa mara ya kwanza)
 
 function executeTakeProfitWorker() {
