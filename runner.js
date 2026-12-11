@@ -1,7 +1,7 @@
 const https = require('https');
 const http = require('http'); // ONGEZO: Seva ya web kwa ajili ya batani
 
-const WORKER_URL = 'https://coinbase.simotizi255.workers.dev'; 
+const WORKER_URL = 'https://takeprofit.simotizi255.workers.dev/trigger'; 
 
 // ==== ONGEZO JIPYA: Kiungo cha pili cha takeprofit ====
 const TAKEPROFIT_URL = 'https://takeprofit.simotizi255.workers.dev';
